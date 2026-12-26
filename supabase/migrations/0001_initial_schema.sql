@@ -150,6 +150,20 @@ for each row execute function public.set_updated_at();
 drop trigger if exists photos_updated_at on public.photos;
 create trigger photos_updated_at before update on public.photos
 for each row execute function public.set_updated_at();
+
+-- Only trusted server operations may approve/reject photos.
+create or replace function public.protect_photo_moderation()
+returns trigger language plpgsql as $
+begin
+  if auth.role() <> 'service_role' and new.moderation_status is distinct from old.moderation_status then
+    raise exception 'Photo moderation status can only be changed by the moderation service';
+  end if;
+  return new;
+end;
+$;
+drop trigger if exists protect_photo_moderation_status on public.photos;
+create trigger protect_photo_moderation_status before update on public.photos
+for each row execute function public.protect_photo_moderation();
 drop trigger if exists collections_updated_at on public.collections;
 create trigger collections_updated_at before update on public.collections
 for each row execute function public.set_updated_at();
@@ -262,7 +276,7 @@ create policy "Active listings are public; creators see own" on public.listings
 for select using (status = 'active' or creator_id = auth.uid());
 create policy "Creators list their own approved photos" on public.listings
 for insert with check (
-  creator_id = auth.uid() and exists (
+  creator_id = auth.uid() and status = 'draft' and exists (
     select 1 from public.photos p where p.id = photo_id
       and p.creator_id = auth.uid()
       and p.visibility = 'public'
@@ -271,7 +285,7 @@ for insert with check (
   )
 );
 create policy "Creators update own listings" on public.listings
-for update using (creator_id = auth.uid()) with check (creator_id = auth.uid());
+for update using (creator_id = auth.uid()) with check (creator_id = auth.uid() and status in ('draft','paused'));
 create policy "Creators delete own draft listings" on public.listings
 for delete using (creator_id = auth.uid() and status = 'draft');
 
